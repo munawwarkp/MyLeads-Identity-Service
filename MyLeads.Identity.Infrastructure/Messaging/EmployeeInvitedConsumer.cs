@@ -1,0 +1,114 @@
+﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using MyLeads.Identity.Application.Events;
+using MyLeads.Identity.Application.Interfaces;
+using RabbitMQ.Client;
+using RabbitMQ.Client.Events;
+using System;
+using System.Collections.Generic;
+using System.Text;
+using System.Text.Json;
+
+namespace MyLeads.Identity.Infrastructure.Messaging
+{
+    public class EmployeeInvitedConsumer(
+        RabbitMQConnectionFactory connectionFactory,
+        IServiceScopeFactory serviceScopeFactory) : BackgroundService
+    {
+        private IConnection? _connection;
+        private IChannel? _channel;
+        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        {
+            _connection = await connectionFactory.CreateConnectionAsync(stoppingToken);
+            _channel = await _connection.CreateChannelAsync(cancellationToken: stoppingToken);
+
+            await _channel.ExchangeDeclareAsync(
+                exchange: "identity_events",
+                type: ExchangeType.Direct,
+                durable: true,
+                cancellationToken: stoppingToken);
+
+            await _channel.QueueDeclareAsync(
+                queue: "employee_invited_queue",
+                durable: true,
+                exclusive: false,
+                autoDelete: false,
+                arguments: null,
+                cancellationToken: stoppingToken);
+
+            var eventName = typeof(EmployeeInvitedEvent).Name;
+
+            await _channel.QueueBindAsync(
+                queue: "employee_invited_queue",
+                exchange: "identity_events",
+                routingKey: eventName,
+                cancellationToken: stoppingToken);
+
+
+            var consumer = new AsyncEventingBasicConsumer(_channel);
+
+            consumer.ReceivedAsync += async (_, eventArgs) =>
+            {
+                var messageBody = eventArgs.Body.ToArray();
+                var message = Encoding.UTF8.GetString(messageBody);
+
+                //Console.WriteLine($"Received message: {message}");
+
+                var invitationEvent =
+                    JsonSerializer.Deserialize<EmployeeInvitedEvent>(message);
+
+                if (invitationEvent == null)
+                {
+                    throw new InvalidOperationException(
+                        "Invalid EmployeeInvited event.");
+                }
+
+                Console.WriteLine(
+                    $"Invitation received for: {invitationEvent.Email}");
+
+                var subject = "You're invited to join MyLeads CRM";
+
+                var invitationLink =
+                    $"https://localhost:5173/accept-invitation?token={invitationEvent.InvitationToken}";
+
+                var body = $"""
+                    <h2>You've been invited!</h2>
+
+                    <p>You have been invited to join a company on MyLeads CRM.</p>
+
+                    <p>Click the link below to accept your invitation:</p>
+
+                    <a href="{invitationLink}">Accept Invitation</a>
+
+                    <p>This invitation expires on:
+                       {invitationEvent.ExpiresAtUtc:dd MMM yyyy HH:mm} UTC</p>
+                    """;
+
+                using var scope = serviceScopeFactory.CreateScope();
+
+                var emailSender = scope.ServiceProvider
+                        .GetRequiredService<IEmailSender>();
+
+                await emailSender.SendEmailAsync(
+                    invitationEvent.Email,
+                    subject,
+                    body,
+                    stoppingToken);
+
+                await _channel.BasicAckAsync(
+                   eventArgs.DeliveryTag,
+                   multiple: false,
+                   cancellationToken: stoppingToken);
+            };
+
+            await _channel.BasicConsumeAsync(
+                queue: "employee_invited_queue",
+                autoAck: false,
+                consumer: consumer,
+                cancellationToken: stoppingToken);
+
+            await Task.Delay(Timeout.Infinite, stoppingToken);
+
+        }
+    }
+}

@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="MyLeads.Identity.Api/MyLeads.Identity.Api.csproj" />
+  <Project Path="MyLeads.Identity.Application/MyLeads.Identity.Application.csproj" />
+  <Project Path="MyLeads.Identity.Domain/MyLeads.Identity.Domain.csproj" />
+  <Project Path="MyLeads.Identity.Infrastructure/MyLeads.Identity.Infrastructure.csproj" />
+</Solution>
