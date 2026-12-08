@@ -2,11 +2,13 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using MyLeads.Identity.Api.BackgroundServices;
 using MyLeads.Identity.Application.Features.Authentication.Commands;
 using MyLeads.Identity.Application.Features.CompanyRegistration.Commands;
 using MyLeads.Identity.Application.Features.EmployeeRegistration.Commands;
 using MyLeads.Identity.Application.Features.Invitation.Commands;
 using MyLeads.Identity.Application.Features.MembershipsCompany.Commands;
+using MyLeads.Identity.Application.Features.Outbox.Commands;
 using MyLeads.Identity.Application.Features.Users.Commands;
 using MyLeads.Identity.Application.Interfaces;
 using MyLeads.Identity.Domain.Entities;
@@ -67,6 +69,12 @@ builder.Services.AddScoped<IEmailSender, SmtpEmailSender>();
 builder.Services.AddScoped<AcceptInvitation>();
 builder.Services.AddScoped<RegisterEmployee>();
 builder.Services.AddScoped<RevokeInvitation>();
+
+builder.Services.AddScoped<IOutboxRepository, OutboxRepository>();
+builder.Services.AddScoped<MarkOutboxMessageAsProcessed>();
+builder.Services.AddScoped<ProcessOutboxMessages>();
+
+builder.Services.AddHostedService<OutboxBackgroundService>();
 
 builder.Services.AddScoped<Signin>();
 builder.Services.AddScoped<SelectCompany>();

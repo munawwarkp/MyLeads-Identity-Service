@@ -95,11 +95,19 @@ namespace MyLeads.Identity.Infrastructure.Messaging
                     body,
                     stoppingToken);
 
+                //temp failure simulation
+                //Console.WriteLine("SIMULATED FAILURE: Before RabbitMQ ACK.");
+
+                //throw new Exception("Simulated failure before RabbitMQ ACK.");
+
+
                 await _channel.BasicAckAsync(
                    eventArgs.DeliveryTag,
                    multiple: false,
                    cancellationToken: stoppingToken);
             };
+
+            
 
             await _channel.BasicConsumeAsync(
                 queue: "employee_invited_queue",

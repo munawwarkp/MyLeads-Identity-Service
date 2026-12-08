@@ -14,7 +14,8 @@ namespace MyLeads.Identity.Application.Features.Invitation.Commands
         ICurrentUserContext currentUserContext,
         IRoleRepository roleRepository,
         IEventPublisher eventPublisher,
-        IMembershipRepository membershipRepository)
+        IMembershipRepository membershipRepository,
+        IOutboxRepository outboxRepository)
     {
         public async Task<CreateInvitationResponse> ExecuteAsync(
             CreateInvitationRequest request,
@@ -64,8 +65,8 @@ namespace MyLeads.Identity.Application.Features.Invitation.Commands
                 request.RoleId,
                 cancellationToken);
 
-            Console.WriteLine("Company ID: {0}", companyId);
-            Console.WriteLine("Role ID: {0}", request.RoleId);
+            //Console.WriteLine("Company ID: {0}", companyId);
+            //Console.WriteLine("Role ID: {0}", request.RoleId);
 
             if (role == null)
             {
@@ -89,7 +90,7 @@ namespace MyLeads.Identity.Application.Features.Invitation.Commands
 
             var invitationToken = Convert.ToBase64String(tokenBytes);
 
-            Console.WriteLine($"Invitation token: {invitationToken}");
+            //Console.WriteLine($"Invitation token: {invitationToken}");
 
             var tokenHash = Convert.ToHexString(
                 SHA256.HashData(tokenBytes));
@@ -111,9 +112,6 @@ namespace MyLeads.Identity.Application.Features.Invitation.Commands
                 invitation,
                 cancellationToken);
 
-            await invitationRepository.SaveChangesAsync(
-                cancellationToken);
-
             //If the database save succeeds but RabbitMQ publishing fails,
             //the invitation remains saved without an event
 
@@ -129,9 +127,26 @@ namespace MyLeads.Identity.Application.Features.Invitation.Commands
                 ExpiresAtUtc = invitation.ExpiresAtUtc
             };
 
-            await eventPublisher.PublishAsync(
-                invitationEvent,
+            var outboxMessage = new OutboxMessage
+            {
+                Id = Guid.NewGuid(),
+                EventType = nameof(EmployeeInvitedEvent),
+                Payload = System.Text.Json.JsonSerializer.Serialize(invitationEvent),
+                CreatedAtUtc = DateTime.UtcNow
+            };
+
+            await outboxRepository.AddAsync(
+                outboxMessage,
                 cancellationToken);
+
+            await invitationRepository.SaveChangesAsync(
+                cancellationToken);
+
+            //remove immediat for now, we will process the outbox messages in a background service
+
+            //await eventPublisher.PublishAsync(
+            //    invitationEvent,
+            //    cancellationToken);
 
             return new CreateInvitationResponse
             {

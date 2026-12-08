@@ -20,6 +20,7 @@ namespace MyLeads.Identity.Infrastructure.Persistence
         public DbSet<RolePermission> RolePermissions { get; set; } = null!;
         public DbSet<RegistrationAttempt> RegistrationAttempts { get; set; } = null!;
         public DbSet<Invitation> Invitations { get; set; } = null!;
+        public DbSet<OutboxMessage> OutboxMessages { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
