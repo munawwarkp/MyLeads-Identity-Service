@@ -21,6 +21,7 @@ namespace MyLeads.Identity.Infrastructure.Persistence
         public DbSet<RegistrationAttempt> RegistrationAttempts { get; set; } = null!;
         public DbSet<Invitation> Invitations { get; set; } = null!;
         public DbSet<OutboxMessage> OutboxMessages { get; set; } = null!;
+        public DbSet<InboxMessage> InboxMessages { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {

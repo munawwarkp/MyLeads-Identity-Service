@@ -1,7 +1,9 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using MyLeads.Identity.Application.Events;
 using MyLeads.Identity.Application.Interfaces;
+using MyLeads.Identity.Domain.Entities;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 using System;
@@ -13,7 +15,8 @@ namespace MyLeads.Identity.Infrastructure.Messaging
 {
     public class EmployeeInvitedConsumer(
         RabbitMQConnectionFactory connectionFactory,
-        IServiceScopeFactory serviceScopeFactory) : BackgroundService
+        IServiceScopeFactory serviceScopeFactory,
+        ILogger<EmployeeInvitedConsumer> logger) : BackgroundService
     {
         private IConnection? _connection;
         private IChannel? _channel;
@@ -63,8 +66,38 @@ namespace MyLeads.Identity.Infrastructure.Messaging
                         "Invalid EmployeeInvited event.");
                 }
 
-                Console.WriteLine(
-                    $"Invitation received for: {invitationEvent.Email}");
+                using var scope = serviceScopeFactory.CreateScope();
+
+                var emailSender = scope.ServiceProvider
+                        .GetRequiredService<IEmailSender>();
+
+                var inboxRepository = scope.ServiceProvider
+                        .GetRequiredService<IInboxRepository>();
+
+
+                var alreadyProcessed = await inboxRepository
+                    .ExistsAsync(invitationEvent.EventId);
+
+                if (alreadyProcessed)
+                {
+                    //Console.WriteLine(
+                    //    $"Duplicate event detected: {invitationEvent.EventId}");
+
+                    logger.LogWarning(
+                        "Duplicate event detected: {EventId}",
+                        invitationEvent.EventId);
+
+                    await _channel.BasicAckAsync(
+                        eventArgs.DeliveryTag,
+                        multiple: false,
+                        cancellationToken: stoppingToken);
+
+                    return;
+                }
+
+                logger.LogInformation(
+                    "Invitation received for: {Email}",
+                    invitationEvent.Email);
 
                 var subject = "You're invited to join MyLeads CRM";
 
@@ -84,11 +117,6 @@ namespace MyLeads.Identity.Infrastructure.Messaging
                        {invitationEvent.ExpiresAtUtc:dd MMM yyyy HH:mm} UTC</p>
                     """;
 
-                using var scope = serviceScopeFactory.CreateScope();
-
-                var emailSender = scope.ServiceProvider
-                        .GetRequiredService<IEmailSender>();
-
                 await emailSender.SendEmailAsync(
                     invitationEvent.Email,
                     subject,
@@ -100,6 +128,19 @@ namespace MyLeads.Identity.Infrastructure.Messaging
 
                 //throw new Exception("Simulated failure before RabbitMQ ACK.");
 
+
+                await inboxRepository.AddAsync(new InboxMessage
+                {
+                    Id = Guid.NewGuid(),
+                    EventId = invitationEvent.EventId,
+                    EventType = nameof(EmployeeInvitedEvent),
+                    ProcessedAtUtc = DateTime.UtcNow
+                });
+
+                await inboxRepository.SaveChangesAsync();
+
+                // TEMPORARY FAILURE SIMULATION
+                //throw new Exception("Simulated failure after Inbox save");
 
                 await _channel.BasicAckAsync(
                    eventArgs.DeliveryTag,

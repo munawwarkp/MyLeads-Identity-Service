@@ -7,6 +7,7 @@ namespace MyLeads.Identity.Application.Events
     public class EmployeeInvitedEvent
     {
         public Guid InvitationId { get; set; }
+        public Guid EventId { get; set; } = Guid.NewGuid();
 
         public Guid CompanyId { get; set; }
 

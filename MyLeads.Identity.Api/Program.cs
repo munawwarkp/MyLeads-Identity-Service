@@ -76,6 +76,8 @@ builder.Services.AddScoped<ProcessOutboxMessages>();
 
 builder.Services.AddHostedService<OutboxBackgroundService>();
 
+builder.Services.AddScoped<IInboxRepository, InboxRepository>();
+
 builder.Services.AddScoped<Signin>();
 builder.Services.AddScoped<SelectCompany>();
 builder.Services.Configure<JwtOption>(
