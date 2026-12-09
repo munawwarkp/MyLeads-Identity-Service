@@ -8,6 +8,8 @@ namespace MyLeads.Identity.Domain.Enums
     {
         //Event has been claimed, but processing isn't complete.
         Processing = 1,
-        Processed = 2 //Email sending completed successfully.
+        Processed = 2, //Email sending completed successfully.
+        
+        Failed = 3
     }
 }

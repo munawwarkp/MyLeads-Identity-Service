@@ -7,10 +7,17 @@ namespace MyLeads.Identity.Application.Interfaces
 {
     public interface IInboxRepository
     {
-        Task<bool> ExistsAsync(Guid eventId);
+       
+        Task<bool> TryClaimAsync(InboxMessage message);
+        Task MarkAsProcessedAsync(Guid eventId);
+        Task<InboxMessage?> GetByEventIdAsync(Guid eventId);
+        Task IncrementRetryCountAsync(Guid eventId);
+        Task MarkAsFailedAsync(Guid eventId);
 
-        Task AddAsync(InboxMessage message);
+        //Task<bool> ExistsAsync(Guid eventId);
 
-        Task SaveChangesAsync();
+        //Task AddAsync(InboxMessage message);
+
+        //Task SaveChangesAsync();
     }
 }

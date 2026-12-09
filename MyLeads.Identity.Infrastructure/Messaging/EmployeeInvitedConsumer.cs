@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using MyLeads.Identity.Application.Events;
 using MyLeads.Identity.Application.Interfaces;
 using MyLeads.Identity.Domain.Entities;
+using MyLeads.Identity.Domain.Enums;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 using System;
@@ -52,59 +53,101 @@ namespace MyLeads.Identity.Infrastructure.Messaging
 
             consumer.ReceivedAsync += async (_, eventArgs) =>
             {
-                var messageBody = eventArgs.Body.ToArray();
-                var message = Encoding.UTF8.GetString(messageBody);
-
-                //Console.WriteLine($"Received message: {message}");
-
-                var invitationEvent =
-                    JsonSerializer.Deserialize<EmployeeInvitedEvent>(message);
-
-                if (invitationEvent == null)
+                try
                 {
-                    throw new InvalidOperationException(
-                        "Invalid EmployeeInvited event.");
-                }
+                    //deserialize message
+                    var messageBody = eventArgs.Body.ToArray();
+                    var message = Encoding.UTF8.GetString(messageBody);
 
-                using var scope = serviceScopeFactory.CreateScope();
+                    //Console.WriteLine($"Received message: {message}");
 
-                var emailSender = scope.ServiceProvider
-                        .GetRequiredService<IEmailSender>();
+                    var invitationEvent =
+                        JsonSerializer.Deserialize<EmployeeInvitedEvent>(message);
 
-                var inboxRepository = scope.ServiceProvider
-                        .GetRequiredService<IInboxRepository>();
+                    if (invitationEvent == null)
+                    {
+                        throw new InvalidOperationException(
+                            "Invalid EmployeeInvited event.");
+                    }
+
+                    //create dependancy scope
+                    using var scope = serviceScopeFactory.CreateScope();
+
+                    var emailSender = scope.ServiceProvider
+                       .GetRequiredService<IEmailSender>();
+
+                    var inboxRepository = scope.ServiceProvider
+                       .GetRequiredService<IInboxRepository>();
+
+                    //claim inbox record
+                    var inboxMessage = new InboxMessage
+                    {
+                        Id = Guid.NewGuid(),
+                        EventId = invitationEvent.EventId,
+                        EventType = nameof(EmployeeInvitedEvent),
+                        Status = InboxProcessingStatus.Processing,
+                        ProcessedAtUtc = null
+                    };
+
+                    var claimed = await inboxRepository.TryClaimAsync(inboxMessage);
+
+                    if (!claimed)
+                    {
+                        while (!claimed)
+                        {
+                            var existingMessage = await inboxRepository
+                                .GetByEventIdAsync(invitationEvent.EventId);
+
+                            if (existingMessage is null)
+                            {
+                                throw new InvalidOperationException(
+                                    $"Inbox record not found: {invitationEvent.EventId}");
+                            }
+
+                            if (existingMessage.Status == InboxProcessingStatus.Processed ||
+                                    existingMessage.Status == InboxProcessingStatus.Failed)
+                            {
+
+                                logger.LogWarning(
+                                     "Event is already in a terminal state: {EventId}, Status: {Status}",
+                                     invitationEvent.EventId,
+                                     existingMessage.Status);
+
+                                await _channel.BasicAckAsync(
+                                    eventArgs.DeliveryTag,
+                                    multiple: false,
+                                    cancellationToken: stoppingToken);
+
+                                return;
+                            }
+
+                            // Another consumer currently owns the claim.
+                            // Another consumer currently owns the claim.
+                            if (existingMessage.LockedUntilUtc is DateTime lockedUntil
+                                && lockedUntil > DateTime.UtcNow)
+                            {
+                                await Task.Delay(
+                                    TimeSpan.FromSeconds(2),
+                                    stoppingToken);
+                            }
+
+                            // Try to claim again.
+                            claimed = await inboxRepository.TryClaimAsync(inboxMessage);
+                        }
+                    }
+
+                    logger.LogInformation(
+                       "Invitation received for: {Email}",
+                       invitationEvent.Email);
 
 
-                var alreadyProcessed = await inboxRepository
-                    .ExistsAsync(invitationEvent.EventId);
+                    //premaper invitation eamil
+                    var subject = "You're invited to join MyLeads CRM";
 
-                if (alreadyProcessed)
-                {
-                    //Console.WriteLine(
-                    //    $"Duplicate event detected: {invitationEvent.EventId}");
+                    var invitationLink =
+                        $"https://localhost:5173/accept-invitation?token={invitationEvent.InvitationToken}";
 
-                    logger.LogWarning(
-                        "Duplicate event detected: {EventId}",
-                        invitationEvent.EventId);
-
-                    await _channel.BasicAckAsync(
-                        eventArgs.DeliveryTag,
-                        multiple: false,
-                        cancellationToken: stoppingToken);
-
-                    return;
-                }
-
-                logger.LogInformation(
-                    "Invitation received for: {Email}",
-                    invitationEvent.Email);
-
-                var subject = "You're invited to join MyLeads CRM";
-
-                var invitationLink =
-                    $"https://localhost:5173/accept-invitation?token={invitationEvent.InvitationToken}";
-
-                var body = $"""
+                    var body = $"""
                     <h2>You've been invited!</h2>
 
                     <p>You have been invited to join a company on MyLeads CRM.</p>
@@ -117,47 +160,138 @@ namespace MyLeads.Identity.Infrastructure.Messaging
                        {invitationEvent.ExpiresAtUtc:dd MMM yyyy HH:mm} UTC</p>
                     """;
 
-                await emailSender.SendEmailAsync(
-                    invitationEvent.Email,
-                    subject,
-                    body,
-                    stoppingToken);
 
-                //temp failure simulation
-                //Console.WriteLine("SIMULATED FAILURE: Before RabbitMQ ACK.");
+                    //inner try catch
+                    try
+                    {
+                        //throw new Exception("Simulated failure before RabbitMQ ACK.");
 
-                //throw new Exception("Simulated failure before RabbitMQ ACK.");
+                        await emailSender.SendEmailAsync(
+                           invitationEvent.Email,
+                           subject,
+                           body,
+                           stoppingToken);
 
 
-                await inboxRepository.AddAsync(new InboxMessage
+                        await inboxRepository.MarkAsProcessedAsync(
+                            invitationEvent.EventId);
+
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(
+                             ex,
+                             "Failed to process invitation event: {EventId}",
+                             invitationEvent.EventId);
+
+
+                        await inboxRepository.IncrementRetryCountAsync(
+                            invitationEvent.EventId);
+
+                        var existingMessage = await inboxRepository
+                            .GetByEventIdAsync(invitationEvent.EventId);
+
+                        if (existingMessage is null)
+                        {
+                            throw new InvalidOperationException(
+                                $"Inbox record not found: {invitationEvent.EventId}");
+                        }
+
+                        const int maxRetries = 3;
+
+                        if (existingMessage!.RetryCount >= maxRetries)
+                        {
+                            await inboxRepository.MarkAsFailedAsync(
+                                 invitationEvent.EventId);
+
+                            logger.LogError(
+                                "Event reached maximum retry count and marked as Failed: {EventId}",
+                                invitationEvent.EventId);
+
+
+                            await _channel.BasicAckAsync(
+                               eventArgs.DeliveryTag,
+                               multiple: false,
+                               cancellationToken: stoppingToken);
+
+                            return;
+                        }
+
+                        await _channel.BasicNackAsync(
+                            eventArgs.DeliveryTag,
+                            multiple: false,
+                            requeue: true,
+                            cancellationToken: stoppingToken);
+
+                        return;
+                    }
+
+                    //success ack
+                    await _channel.BasicAckAsync(
+                       eventArgs.DeliveryTag,
+                       multiple: false,
+                       cancellationToken: stoppingToken);
+
+                }
+                catch (Exception ex)
                 {
-                    Id = Guid.NewGuid(),
-                    EventId = invitationEvent.EventId,
-                    EventType = nameof(EmployeeInvitedEvent),
-                    ProcessedAtUtc = DateTime.UtcNow
-                });
 
-                await inboxRepository.SaveChangesAsync();
+                    logger.LogError(
+                        ex,
+                        "Unexpected error while handling EmployeeInvited event.");
 
-                // TEMPORARY FAILURE SIMULATION
-                //throw new Exception("Simulated failure after Inbox save");
+                    try
+                    {
+                        if (_channel?.IsOpen == true)
+                        {
+                            await _channel.BasicNackAsync(
+                                eventArgs.DeliveryTag,
+                                multiple: false,
+                                requeue: true,
+                                cancellationToken: stoppingToken);
+                        }
+                    }
+                    catch (Exception nackException)
+                    {
+                        logger.LogError(
+                            nackException,
+                            "Failed to NACK EmployeeInvitedEvent.");
+                    }
+                }
 
-                await _channel.BasicAckAsync(
-                   eventArgs.DeliveryTag,
-                   multiple: false,
-                   cancellationToken: stoppingToken);
             };
 
-            
-
+            // Register the consumer with RabbitMQ
             await _channel.BasicConsumeAsync(
                 queue: "employee_invited_queue",
                 autoAck: false,
                 consumer: consumer,
                 cancellationToken: stoppingToken);
 
+            // Keep the BackgroundService running
             await Task.Delay(Timeout.Infinite, stoppingToken);
 
+        }
+
+        public override async Task StopAsync(
+            CancellationToken cancellationToken)
+        {
+            logger.LogInformation(
+                "Stopping EmployeeInvitedConsumer...");
+
+            await base.StopAsync(cancellationToken);
+
+            if (_channel is not null)
+            {
+                await _channel.DisposeAsync();
+                logger.LogInformation("RabbitMQ channel disposed.");
+            }
+
+            if (_connection is not null)
+            {
+                await _connection.DisposeAsync();
+                logger.LogInformation("RabbitMQ connection disposed.");
+            }
         }
     }
 }

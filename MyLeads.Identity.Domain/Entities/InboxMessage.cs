@@ -16,5 +16,7 @@ namespace MyLeads.Identity.Domain.Entities
             = InboxProcessingStatus.Processing;
         //When the consumer completed processing
         public DateTime ? ProcessedAtUtc { get; set; } = DateTime.UtcNow;
+        public DateTime?  LockedUntilUtc { get; set; }
+        public int RetryCount { get; set; } = 0;
     }
 }
